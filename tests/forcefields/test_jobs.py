@@ -37,6 +37,14 @@ def test_maker_initialization(mlff):
     ) == ForceFieldRelaxMaker(force_field_name=mlff)
 
 
+@pytest.mark.parametrize("maker_cls", [ForceFieldRelaxMaker, ForceFieldStaticMaker])
+def test_maker_docstring_documents_calculator_meta(maker_cls):
+    # the docstring must document `calculator_meta`, the field that really
+    # selects the calculator, and not tell users to redefine `self.calculator`
+    assert "calculator_meta :" in maker_cls.__doc__
+    assert "`self.calculator`" not in maker_cls.__doc__
+
+
 @pytest.mark.skipif(
     not mlff_is_installed("CHGNet"),
     reason="CHGNet (chgnet or matgl) is not installed",
