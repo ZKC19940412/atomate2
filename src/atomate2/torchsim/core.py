@@ -15,6 +15,7 @@ from jobflow import Maker, Response, job
 from pymatgen.core import Structure
 from pymatgen.util.due import Doi, due
 from torch_sim.autobatching import BinningAutoBatcher, InFlightAutoBatcher
+from torch_sim.integrators import Integrator
 from torch_sim.optimizers import Optimizer
 
 from atomate2.torchsim.schema import (
@@ -33,6 +34,7 @@ from atomate2.torchsim.schema import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from enum import Enum
     from typing import Any
 
     from torch_sim.models.interface import ModelInterface
@@ -435,6 +437,44 @@ def pick_model(
     return base_model
 
 
+def _to_enum(value: Any, enum_cls: type[Enum], setting: str) -> Any:
+    """Convert a string back to a member of ``enum_cls``.
+
+    jobflow serializes ``StrEnum`` members as their string values, so a maker that
+    was serialized and loaded back holds plain strings for its enum settings.
+    TorchSim only accepts enum members, so convert them back here. Values that are
+    not strings (e.g. enum members or ``(init_fn, step_fn)`` tuples) are returned
+    unchanged.
+
+    Parameters
+    ----------
+    value : Any
+        The setting value.
+    enum_cls : type[Enum]
+        The enum class to convert to.
+    setting : str
+        The name of the setting, used in the error message.
+
+    Returns
+    -------
+    Any
+        The enum member if ``value`` is a string, otherwise ``value`` unchanged.
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is a string that matches no member of ``enum_cls``.
+    """
+    if isinstance(value, enum_cls) or not isinstance(value, str):
+        return value
+    key = value.lower()
+    for member in enum_cls:
+        if key in (str(member.value).lower(), member.name.lower()):
+            return member
+    valid = ", ".join(repr(str(member.value)) for member in enum_cls)
+    raise ValueError(f"Invalid {setting} {value!r}. Valid values are: {valid}.")
+
+
 @dataclass
 class TorchSimOptimizeMaker(Maker):
     """A maker class for performing geometry optimization using TorchSim.
@@ -553,9 +593,14 @@ class TorchSimOptimizeMaker(Maker):
         """
         structures = [structure] if isinstance(structure, Structure) else structure
 
-        model = pick_model(self.model_type, self.model_path, **self.model_kwargs)
+        # Enum settings come back as strings after serialization
+        optimizer = _to_enum(self.optimizer, Optimizer, "optimizer")
+        model_type = _to_enum(self.model_type, TorchSimModelType, "model_type")
+        convergence_fn = _to_enum(self.convergence_fn, ConvergenceFn, "convergence_fn")
 
-        convergence_fn_obj = CONVERGENCE_FN_REGISTRY[self.convergence_fn](
+        model = pick_model(model_type, self.model_path, **self.model_kwargs)
+
+        convergence_fn_obj = CONVERGENCE_FN_REGISTRY[convergence_fn](
             **(self.convergence_fn_kwargs or {})
         )
 
@@ -575,16 +620,6 @@ class TorchSimOptimizeMaker(Maker):
 
         optimizer_kwargs = self.optimizer_kwargs or {}
 
-        # When a TorchSimOptimizer is passed to a job, the optimizer is converted
-        # to a string to be serialized but we need the actual Enum member
-        if isinstance(self.optimizer, str):
-            try:
-                self.optimizer = Optimizer[self.optimizer.lower()]
-            except (KeyError, ValueError) as e:
-                raise ValueError(
-                    f"Could not convert string '{self.optimizer}' to an Optimizer."
-                ) from e
-
         init_state = ts.io.structures_to_state(structures)
         if self.fix_symmetry:
             constraint = ts.constraints.FixSymmetry.from_state(
@@ -596,7 +631,7 @@ class TorchSimOptimizeMaker(Maker):
         state = ts.optimize(
             system=init_state,
             model=model,
-            optimizer=self.optimizer,
+            optimizer=optimizer,
             convergence_fn=convergence_fn_obj,
             trajectory_reporter=trajectory_reporter,
             autobatcher=autobatcher,
@@ -625,10 +660,10 @@ class TorchSimOptimizeMaker(Maker):
             output=calculation_output,
             trajectory_reporter=trajectory_reporter_details,
             autobatcher=autobatcher_details,
-            model=self.model_type,
+            model=model_type,
             model_path=str(Path(self.model_path).resolve()),
             task_type=TaskType.STRUCTURE_OPTIMIZATION,
-            optimizer=self.optimizer,
+            optimizer=optimizer,
             max_steps=self.max_steps,
             steps_between_swaps=self.steps_between_swaps,
             init_kwargs=self.init_kwargs or {},
@@ -748,7 +783,11 @@ class TorchSimIntegrateMaker(Maker):
         """
         structures = [structure] if isinstance(structure, Structure) else structure
 
-        model = pick_model(self.model_type, self.model_path, **self.model_kwargs)
+        # Enum settings come back as strings after serialization
+        integrator = _to_enum(self.integrator, Integrator, "integrator")
+        model_type = _to_enum(self.model_type, TorchSimModelType, "model_type")
+
+        model = pick_model(model_type, self.model_path, **self.model_kwargs)
 
         # Configure trajectory reporter
         trajectory_reporter, trajectory_reporter_details = (
@@ -766,7 +805,7 @@ class TorchSimIntegrateMaker(Maker):
         state = ts.integrate(
             system=structures,
             model=model,
-            integrator=self.integrator,
+            integrator=integrator,
             n_steps=self.n_steps,
             temperature=self.temperature,
             timestep=self.timestep,
@@ -794,10 +833,10 @@ class TorchSimIntegrateMaker(Maker):
             output=calculation_output,
             trajectory_reporter=trajectory_reporter_details,
             autobatcher=autobatcher_details,
-            model=self.model_type,
+            model=model_type,
             model_path=str(Path(self.model_path).resolve()),
             task_type=TaskType.MOLECULAR_DYNAMICS,
-            integrator=self.integrator,
+            integrator=integrator,
             n_steps=self.n_steps,
             temperature=self.temperature,
             timestep=self.timestep,
