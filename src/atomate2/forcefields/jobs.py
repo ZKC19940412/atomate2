@@ -78,9 +78,14 @@ class ForceFieldRelaxMaker(ForceFieldMixin, AseRelaxMaker):
     """
     Base Maker to calculate forces and stresses using any force field.
 
-    Should be subclassed to use a specific force field. By default,
-    the code attempts to use the `self.force_field_name` attr to look
-    up a predefined forcefield. To overwrite this behavior, redefine `self.calculator`.
+    Should be subclassed to use a specific force field. The ASE calculator is
+    made by `self._get_calculator()` from `self.calculator_meta` and
+    `self.calculator_kwargs`. By default, `calculator_meta` is set from
+    `self.force_field_name`, which looks up a predefined force field.
+    To use another calculator, set `calculator_meta` to an import-style str
+    or a monty-style dict of that calculator, or give a monty-style dict as
+    `force_field_name`. To change how the calculator is made, override
+    `_get_calculator()`.
 
     Parameters
     ----------
@@ -88,6 +93,12 @@ class ForceFieldRelaxMaker(ForceFieldMixin, AseRelaxMaker):
         The job name.
     force_field_name : str or .MLFF or dict
         The name of the force field.
+    calculator_meta : str or .MLFF or dict or None = None
+        Metadata to make the ASE calculator. If None, it is set from
+        `force_field_name`. If a .MLFF, the default interface in
+        :obj:`ase_calculator` is used. If an import-style str or a monty-style
+        dict, the calculator is loaded dynamically. Ignored if
+        `force_field_name` is a dict or an ASE calculator.
     relax_cell : bool = True
         Whether to allow the cell shape/volume to change during relaxation.
     relax_shape : bool = False
@@ -210,6 +221,9 @@ class ForceFieldStaticMaker(ForceFieldRelaxMaker):
         The job name.
     force_field_name : str or .MLFF or dict
         The name of the force field.
+    calculator_meta : str or .MLFF or dict or None = None
+        Metadata to make the ASE calculator. If None, it is set from
+        `force_field_name`. See :obj:`ForceFieldRelaxMaker`.
     calculator_kwargs : dict
         Keyword arguments that will get passed to the ASE calculator.
     task_document_kwargs : dict (deprecated)
