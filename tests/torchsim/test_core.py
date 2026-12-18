@@ -168,7 +168,7 @@ def test_to_enum() -> None:
     fns = (len, len)
     assert _to_enum(fns, ts.Optimizer, "optimizer") is fns
 
-    with pytest.raises(ValueError, match="Invalid integrator 'bad'.*nvt_langevin"):
+    with pytest.raises(ValueError, match=r"Invalid integrator 'bad'.*nvt_langevin"):
         _to_enum("bad", ts.Integrator, "integrator")
 
 
