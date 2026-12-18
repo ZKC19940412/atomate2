@@ -20,6 +20,7 @@ from atomate2.torchsim.core import (
     TorchSimIntegrateMaker,
     TorchSimOptimizeMaker,
     TorchSimStaticMaker,
+    _to_enum,
     pick_model,
 )
 from atomate2.torchsim.schema import ConvergenceFn, TorchSimModelType
@@ -153,6 +154,64 @@ def test_relax_job_comprehensive(ar_structure: Structure, tmp_path) -> None:
 
     # Check time elapsed
     assert result.time_elapsed > 0
+
+
+def test_to_enum() -> None:
+    """Strings from serialization convert back to enum members."""
+    assert _to_enum("fire", ts.Optimizer, "optimizer") is ts.Optimizer.fire
+    assert _to_enum("FIRE", ts.Optimizer, "optimizer") is ts.Optimizer.fire
+    assert (
+        _to_enum("nvt_langevin", ts.Integrator, "integrator")
+        is ts.Integrator.nvt_langevin
+    )
+    assert _to_enum(ts.Optimizer.fire, ts.Optimizer, "optimizer") is ts.Optimizer.fire
+    fns = (len, len)
+    assert _to_enum(fns, ts.Optimizer, "optimizer") is fns
+
+    with pytest.raises(ValueError, match="Invalid integrator 'bad'.*nvt_langevin"):
+        _to_enum("bad", ts.Integrator, "integrator")
+
+
+def test_makers_with_string_enums(ar_structure: Structure, tmp_path) -> None:
+    """Makers with enum settings as strings (as after serialization) still run."""
+    model_kwargs = {"sigma": 3.405, "epsilon": 0.0104, "compute_stress": True}
+    optimize_maker = TorchSimOptimizeMaker(
+        model_type="lennard_jones",
+        model_path="",
+        optimizer="fire",
+        convergence_fn="force",
+        max_steps=10,
+        model_kwargs=model_kwargs,
+    )
+    integrate_maker = TorchSimIntegrateMaker(
+        model_type="lennard_jones",
+        model_path="",
+        integrator="nvt_langevin",
+        n_steps=2,
+        temperature=300.0,
+        timestep=0.001,
+        model_kwargs=model_kwargs,
+    )
+
+    for maker in (optimize_maker, integrate_maker):
+        job = maker.make(ar_structure)
+        response_dict = run_locally(job, ensure_success=True, root_dir=tmp_path)
+        calc = response_dict[job.uuid][1].output.calcs_reversed[0]
+        assert calc.model == TorchSimModelType.LENNARD_JONES
+
+    assert calc.integrator == ts.Integrator.nvt_langevin
+
+    bad_maker = TorchSimIntegrateMaker(
+        model_type="lennard_jones",
+        model_path="",
+        integrator="bad",
+        n_steps=2,
+        temperature=300.0,
+        timestep=0.001,
+        model_kwargs=model_kwargs,
+    )
+    with pytest.raises(ValueError, match="Invalid integrator 'bad'"):
+        bad_maker.make.original(bad_maker, ar_structure)
 
 
 @pytest.mark.skipif(_SKIP_MACE, reason="mace-torch is not installed.")
